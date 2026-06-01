@@ -1,0 +1,1546 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Paraná Wild: A Travessia</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Importações do Firebase SDK v11 -->
+    <script type="module">
+        let initialized = false;
+        try {
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                const { initializeApp } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js");
+                const { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js");
+                const { getFirestore, doc, setDoc, getDoc, collection } = await import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js");
+                
+                window.fb = { initializeApp, getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, getFirestore, doc, setDoc, getDoc, collection };
+                initialized = true;
+            }
+        } catch(e) {
+            console.warn("Firebase não pôde ser carregado. O jogo rodará no modo offline seguro.", e);
+        }
+        if (!initialized) {
+            window.fb = null; 
+        }
+    </script>
+    <style>
+        body { margin: 0; background: #0b0f19; color: #f1f5f9; font-family: 'Inter', sans-serif; overflow: hidden; touch-action: none; }
+        canvas { display: block; background: #a5f3fc; margin: 0 auto; }
+        .ui-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 50; pointer-events: none; }
+        .card { background: #1e293b; padding: 1.5rem; border-radius: 1.2rem; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); text-align: center; pointer-events: auto; max-width: 480px; border: 1px solid #3b82f6; }
+        .btn { background: #3b82f6; color: white; padding: 0.8rem 1.5rem; border-radius: 0.5rem; font-weight: 800; border-bottom: 4px solid #1d4ed8; transition: transform 0.1s; width: 100%; margin-top: 8px; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; border-bottom-color: #1e293b; }
+        .btn:active:not(:disabled) { transform: translateY(2px); border-bottom-width: 2px; }
+        .btn-secondary { background: #475569; border-bottom: 4px solid #1e293b; }
+        #hud { position: absolute; top: 20px; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; padding: 0 10px; z-index: 10; pointer-events: none; }
+        .stat { background: rgba(15, 23, 42, 0.85); color: white; padding: 8px 16px; border-radius: 10px; font-weight: 900; font-size: 0.85rem; text-align: center; border: 1px solid #334155; }
+        .objective-warning { color: #f87171; animation: pulse 1.2s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        .level-title { position: absolute; bottom: 20px; width: 100%; text-align: center; color: rgba(255, 255, 255, 0.6); font-weight: 800; font-size: 0.85rem; pointer-events: none; text-shadow: 1px 1px 2px rgba(0,0,0,0.8); }
+        .roadmap-container { display: flex; justify-content: space-between; align-items: center; margin: 12px 0; background: rgba(15,23,42,0.6); padding: 8px; border-radius: 8px; border: 1px solid #334155; }
+        .roadmap-node { font-size: 11px; font-weight: bold; color: #475569; padding: 4px 8px; border-radius: 4px; }
+        .roadmap-node.active { background: #3b82f6; color: white; }
+        .roadmap-node.done { color: #10b981; }
+    </style>
+</head>
+<body>
+
+<!-- HUD Minimalista de Monitoramento -->
+<div id="hud" class="hidden">
+    <div class="stat">FASE: <span id="level-val">1/6</span></div>
+    <div class="stat">ETAPA: <span id="hud-stage-val" class="text-yellow-400">1. Diagnosticar 🔎</span></div>
+    <div class="stat">VIDAS: <span id="hud-lives" class="text-red-500">❤❤❤</span></div>
+    <div class="stat">CIÊNCIA: <span id="score-val" class="text-green-400">0</span> pts</div>
+</div>
+
+<div id="level-title-display" class="level-title uppercase tracking-widest hidden">PR-445: Trecho Crítico de Atropelamento</div>
+
+<!-- INTRODUÇÃO INTERATIVA (ESTILO STORIES - RÁPIDA E VISUAL) -->
+<div id="intro-screen" class="ui-overlay">
+    <div class="card max-w-sm border-2 border-blue-500">
+        <!-- Indicador visual de progresso (Stories) -->
+        <div class="flex justify-center gap-1 mb-4">
+            <span id="p-dot-1" class="h-1.5 rounded-full bg-blue-500 transition-all duration-300 grow"></span>
+            <span id="p-dot-2" class="h-1.5 rounded-full bg-slate-700 transition-all duration-300 grow"></span>
+            <span id="p-dot-3" class="h-1.5 rounded-full bg-slate-700 transition-all duration-300 grow"></span>
+            <span id="p-dot-4" class="h-1.5 rounded-full bg-slate-700 transition-all duration-300 grow"></span>
+        </div>
+
+        <div id="intro-content" class="text-left space-y-4">
+            <!-- Injetado via JS de forma segura -->
+        </div>
+
+        <div class="flex gap-2 mt-6">
+            <button id="intro-back-btn" onclick="prevIntroSlide()" class="btn btn-secondary py-2 text-xs w-1/3 opacity-30 cursor-not-allowed">Voltar</button>
+            <button id="intro-next-btn" onclick="nextIntroSlide()" class="btn py-2 text-xs w-2/3">Avançar ➜</button>
+        </div>
+    </div>
+</div>
+
+<!-- MENU INICIAL ULTRA DIRETO -->
+<div id="start-screen" class="ui-overlay hidden">
+    <div class="card">
+        <h1 class="text-3xl font-black text-blue-400 tracking-tighter">PARANÁ WILD</h1>
+        <p class="text-slate-400 mb-2 text-xs uppercase tracking-wider">Simulador Científico de Ecologia de Estradas</p>
+        
+        <p class="text-slate-300 text-xs mb-3 leading-relaxed text-left">
+            As rodovias fragmentam o habitat de animais no Norte do Paraná. Entenda na prática o impacto das medidas de mitigação. Escolha uma espécie para tentar atravessar:
+        </p>
+
+        <!-- Seleção de Espécie com Explicação Ecológica -->
+        <div class="grid grid-cols-1 gap-2 mb-3 text-left">
+            <button id="char-gamba" onclick="initGame('gamba')" class="btn bg-slate-700 hover:bg-slate-600 border-slate-900 flex justify-between items-center px-4 py-2 text-sm">
+                <span>🐭 GAMBÁ-DE-ORELHA-BRANCA</span>
+                <span class="text-[10px] bg-slate-900 px-2 py-0.5 rounded text-yellow-400">3 Vidas (Abundante)</span>
+            </button>
+            <button id="char-gato" onclick="initGame('gato')" class="btn bg-stone-600 hover:bg-stone-500 border-stone-800 flex justify-between items-center px-4 py-2 text-sm">
+                <span>🐱 GATO-DO-MATO-PEQUENO</span>
+                <span class="text-[10px] bg-slate-900 px-2 py-0.5 rounded text-orange-400">2 Vidas (Ameaçado)</span>
+            </button>
+            <button id="char-onca" onclick="initGame('onca')" class="btn bg-amber-700 hover:bg-amber-600 border-amber-900 flex justify-between items-center px-4 py-2 text-sm">
+                <span>🐆 ONÇA-PARDA (PUMA)</span>
+                <span class="text-[10px] bg-slate-900 px-2 py-0.5 rounded text-red-400">1 Vida (Densidade Baixa)</span>
+            </button>
+        </div>
+
+        <!-- Progresso Geral de Campanha sequencial -->
+        <div class="bg-slate-900 p-2.5 rounded-lg text-left text-[11px] border border-slate-700 mb-3">
+            <div class="flex justify-between font-black uppercase text-blue-400 mb-1">
+                <span>📍 Rodovia de Pesquisa:</span>
+                <span id="control-science-val" class="text-green-400 font-bold">CIÊNCIA: 0 PTS</span>
+            </div>
+            <div class="text-[11px] text-slate-200 font-bold" id="current-campaign-highway-title">PR-445: Mauá da Serra</div>
+            
+            <!-- Barra de Nós de Progresso da Rodovia Atual -->
+            <div class="roadmap-container">
+                <span id="node-0" class="roadmap-node active">1. Diagnosticar 🔎</span>
+                <span id="node-1" class="roadmap-node">2. Testar Radar 🚨</span>
+                <span id="node-2" class="roadmap-node">3. Corredor Seguro 🟢</span>
+            </div>
+        </div>
+
+        <!-- Botão Principal de Jogar Sequencial -->
+        <button id="play-campaign-btn" onclick="launchCampaignRoad()" class="btn bg-blue-600 hover:bg-blue-500 border-blue-800 text-sm py-2.5 uppercase font-black w-full">🎮 Iniciar Monitoramento de Campo ➜</button>
+
+        <!-- Compartilhamento e ID -->
+        <div class="mt-3 p-2 bg-slate-900/60 rounded-lg text-left text-[11px] border border-slate-800 flex justify-between items-center">
+            <span>ID do Pesquisador: <b id="self-id-display" class="text-yellow-400 select-all">Carregando...</b></span>
+            <div class="flex gap-2">
+                <button onclick="shareProgressLink()" class="text-blue-400 font-bold hover:underline">COPIAR LINK</button>
+                <button onclick="toggleJournal(true)" class="text-slate-400 font-bold hover:underline">DIÁRIO 📖</button>
+            </div>
+        </div>
+
+        <!-- Botão de Vitória Suprema -->
+        <button id="supreme-victory-btn" onclick="triggerSupremeVictory()" class="btn bg-green-600 border-green-800 hover:bg-green-500 hidden py-2 text-sm uppercase">🏆 Declarar Equilíbrio Ecológico Supremo! 🏆</button>
+    </div>
+</div>
+
+<!-- DIÁRIO DE CAMPO -->
+<div id="journal-screen" class="ui-overlay hidden">
+    <div class="card max-w-lg text-left">
+        <h2 class="text-2xl font-black text-blue-400 mb-4 uppercase">Diário de Pesquisa (2016-2018)</h2>
+        <div class="space-y-3 text-sm text-slate-300 max-h-72 overflow-y-auto pr-2">
+            <p><b>Objetivo do Estudo:</b> Avaliar atropelamentos de médios e grandes mamíferos em 4 trechos amostrais (transectos) do Norte do Paraná para gerar os primeiros dados de mitigação de um problemático impacto ambiental historicamente subestimado.</p>
+            <p><b>A Ordem mais Afetada:</b> <i>Didelphimorphia</i> (Gambás) representaram <b>37,88%</b> dos registros viários. Isso ocorre devido à marcha lenta e hábitos oportunistas perto de resíduos de comida à beira da pista.</p>
+            <p><b>Ameaça Crítica:</b> Três espécies ameaçadas de extinção foram registradas pelo estudo nas rodovias: a Onça-Parda (<i>Puma concolor</i>), o Gato-do-mato (<i>Leopardus</i>) e o Tamanduá-mirim.</p>
+            <p><b>Hotspot Identificado:</b> A rodovia <b>PR-445</b>, no trecho próximo a Mauá da Serra, apresentou a maior concentração de atropelamentos do estudo devido ao relevo de transição e alta fragmentação da Mata Atlântica circundante.</p>
+        </div>
+        <button onclick="toggleJournal(false)" class="btn mt-4">VOLTAR AO MENU</button>
+    </div>
+</div>
+
+<!-- TRANSITIONS / LABORATÓRIO DE COMPRA E CONQUISTA -->
+<div id="fact-screen" class="ui-overlay hidden">
+    <div class="card max-w-sm">
+        <div id="lab-concluido-tag" class="text-xs font-bold uppercase tracking-widest mb-1 text-yellow-400">Etapa Concluída</div>
+        <h2 id="lab-title" class="text-xl font-black text-white uppercase mb-2">Laboratório de Conservação</h2>
+        <p id="current-highway-lab" class="text-xs text-blue-400 uppercase font-black mb-3"></p>
+        
+        <p id="fact-text" class="text-slate-300 text-xs mb-4 text-left leading-relaxed"></p>
+        
+        <!-- OPÇÕES DE COMPRA NO LABORATÓRIO -->
+        <div class="bg-slate-900 p-4 rounded-lg mb-4 text-left">
+            <div id="lab-infra-titulo" class="text-xs font-bold text-blue-400 uppercase mb-2">Engenharia Ambiental Aplicada:</div>
+            <p id="lab-infra-desc" class="text-[11px] text-slate-300 leading-snug"></p>
+        </div>
+
+        <div class="bg-slate-900 p-3 rounded-lg mb-4 text-left space-y-2 font-sans font-semibold">
+            <span class="text-xs font-bold text-blue-400 uppercase">Investir Ciência de Campo:</span>
+            
+            <!-- Placa de Alerta -->
+            <button id="buy-placa-btn" onclick="buyUpgrade('placa', 50)" class="w-full p-2 bg-slate-800 hover:bg-slate-700 rounded text-xs border border-slate-700 flex justify-between items-center text-slate-200">
+                <span>⚠️ Placa de Alerta de Fauna (50 pts)</span>
+                <span id="buy-placa-status" class="text-blue-400 font-bold">Adquirir</span>
+            </button>
+            
+            <!-- Radar de Velocidade -->
+            <button id="buy-radar-btn" onclick="buyUpgrade('radar', 90)" class="w-full p-2 bg-slate-800 hover:bg-slate-700 rounded text-xs border border-slate-700 flex justify-between items-center text-slate-200">
+                <span>🚨 Radar Eletrônico de Velocidade (90 pts)</span>
+                <span id="buy-radar-status" class="text-blue-400 font-bold">Adquirir</span>
+            </button>
+            
+            <!-- Cerca de Fauna (Conquista de graça quando Placa + Radar são comprados!) -->
+            <div id="mit-cerca-container" class="w-full p-2 bg-slate-950 rounded text-xs border border-dashed border-slate-800 flex justify-between items-center text-slate-500">
+                <span>🟢 Cerca-Guia + Passagem de Fauna</span>
+                <span id="buy-cerca-status" class="text-red-500 font-bold uppercase text-[10px]">Bloqueado</span>
+            </div>
+        </div>
+
+        <button id="lab-proceed-btn" onclick="proceedToNextCampaignStep()" class="btn py-2 text-xs w-full"></button>
+    </div>
+</div>
+
+<!-- TELA DE VITÓRIA SUPREMA (ZEROU O JOGO) -->
+<div id="victory-screen" class="ui-overlay hidden">
+    <div class="card border-2 border-green-500 max-w-lg">
+        <div class="text-green-400 font-bold text-3xl mb-2">🏆 VITÓRIA SUPREMA!</div>
+        <h2 class="text-xl font-bold text-white mb-4 uppercase">EQUILÍBRIO ECOLÓGICO ALCANÇADO!</h2>
+        <p class="text-slate-300 text-sm leading-relaxed text-left mb-6">
+            Parabéns, Pesquisador! Você conseguiu reverter o impacto das rodovias do Norte do Paraná. Todas as 6 rodovias agora possuem **corredores biológicos seguros, radares de controle de velocidade e sinalização ativa**!<br><br>
+            A fragmentação da Mata Atlântica foi vencida e os animais agora cruzam de forma livre e segura por baixo do asfalto, conectando ecossistemas e preservando a variabilidade genética das espécies.
+        </p>
+        <div class="p-3 bg-slate-900/60 rounded text-center text-xs mb-4">
+            <span class="text-blue-400 font-black">PONTOS DE CIÊNCIA TOTAIS:</span> <span id="victory-points" class="font-bold text-yellow-400 text-sm">0</span>
+        </div>
+        <button onclick="location.reload()" class="btn bg-green-600 border-green-800 hover:bg-green-500">RECOMEÇAR DO ZERO</button>
+    </div>
+</div>
+
+<div id="toast-overlay" class="ui-overlay hidden">
+    <div class="toast-modal">
+        <p id="toast-message" class="text-sm font-bold"></p>
+        <button onclick="closeToast()" class="mt-2 bg-blue-500 text-white font-bold px-4 py-1 rounded text-xs">OK</button>
+    </div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    let TILE_SIZE = 55;
+    const ISO_ANGLE = Math.PI / 6;
+
+    // Configurações do Trecho PR-445
+    const ROAD_LANES = 3;
+    const BASE_CAR_SPEED = 0.045;
+    const BASE_SPAWN_RATE = 0.022;
+
+    // Lista completa das 6 rodovias do Paraná adaptadas do estudo de campo
+    const LEVELS = [
+        { name: "PR-445 - MAUÁ DA SERRA", lanes: 2, carSpeed: 0.040, spawnRate: 0.015, fact: "PR-445 (Mauá da Serra): Trecho crítico de maior fragmentação do estudo. Os Gambás representaram 37,88% dos atropelamentos devido ao hábito de cruzar o asfalto à noite por alimento." },
+        { name: "PR-445 - TRECHO TAMARANA", lanes: 3, carSpeed: 0.048, spawnRate: 0.018, fact: "PR-445 (Tamarana): A complexidade sobe para 3 pistas rápidas de asfalto. A proximidade de áreas de mananciais atrai o Tamanduá-mirim para cruzamento de asfalto." },
+        { name: "BR-369 - TRECHO ROLÂNDIA", lanes: 3, carSpeed: 0.058, spawnRate: 0.022, fact: "BR-369 (Rolândia): Trecho de escoamento agrícola de grande intensidade. O estudo revelou que apenas 3,85% do trecho possuía qualquer placa de aviso sobre fauna." },
+        { name: "BR-369 - CORNÉLIO PROCÓPIO", lanes: 4, carSpeed: 0.068, spawnRate: 0.026, fact: "BR-369 (C. Procópio): Pistas duplas aumentam o isolamento geográfico de felinos vulneráveis, empurrando a Onça-Parda (Puma concolor) para travessias de sobrevivência extrema." },
+        { name: "PR-090 - SERTANEJA", lanes: 3, carSpeed: 0.078, spawnRate: 0.030, fact: "PR-090 (Sertaneja): Rodovia cercada de monocultura agrícola intensiva de soja e milho. A falta de mata ciliar atrai pequenos felinos como o Gato-do-mato para as bordas." },
+        { name: "BR-153 - JACAREZINHO (FRONTEIRA)", lanes: 5, carSpeed: 0.092, spawnRate: 0.035, fact: "BR-153 (Jacarezinho): Corredor logístico de 5 faixas. Sem infraestrutura associando cercas-guia a passagens de fauna integradas, as populações nativas locais sofrem isolamento extremo." }
+    ];
+
+    let state = {
+        active: false,
+        currentLevel: 0,
+        levelSubStep: 0, // 0 = Monitorar (Pista pura), 1 = Testar (Placa/Radar), 2 = Conquistado (Corredor Seguro)
+        unlockedLevel: 0,
+        animal: 'gamba',
+        lives: 3,
+        sciencePoints: 0,
+        rows: [],
+        hasCollected: false,
+        floatingTexts: [],
+        // Mitigações compradas por nível (0 a 5)
+        levelMitigations: [
+            { underpass: false, radar: false, placa: false },
+            { underpass: false, radar: false, placa: false },
+            { underpass: false, radar: false, placa: false },
+            { underpass: false, radar: false, placa: false },
+            { underpass: false, radar: false, placa: false },
+            { underpass: false, radar: false, placa: false }
+        ],
+        upgrades: { underpass: false, radar: false, placa: false }
+    };
+
+    let player = { x: 5, z: 9.5, speed: 0.08, runCycle: 0 };
+    let collectibles = [];
+
+    // --- SEGURANÇA E PERSISTÊNCIA COMPATÍVEL LOCAL/CLOUD ---
+    let db = null;
+    let auth = null;
+    let appId = 'default-app-id';
+    let currentUserId = null;
+    let isCloudActive = false;
+
+    // Recupera dados locais se estiver rodando em link compartilhado sem Firestore disponível
+    function loadLocalFallback() {
+        const stored = localStorage.getItem('parana_wild_save_v3');
+        if (stored) {
+            try {
+                const data = JSON.parse(stored);
+                state.sciencePoints = data.sciencePoints || 0;
+                state.unlockedLevel = data.unlockedLevel || 0;
+                state.levelSubStep = data.levelSubStep || 0;
+                state.levelMitigations = data.levelMitigations || state.levelMitigations;
+                state.animal = data.animal || 'gamba';
+                selectAnimal(state.animal);
+            } catch(e) {
+                console.error("Erro ao carregar dados locais", e);
+            }
+        }
+        const selfIdDisp = document.getElementById('self-id-display');
+        if (selfIdDisp) {
+            selfIdDisp.innerText = 'Local (Offline) ✓';
+        }
+        updateControlPanelUI();
+    }
+
+    function saveLocalFallback() {
+        try {
+            const dataToSave = {
+                sciencePoints: state.sciencePoints,
+                unlockedLevel: state.unlockedLevel,
+                levelSubStep: state.levelSubStep,
+                levelMitigations: state.levelMitigations,
+                animal: state.animal
+            };
+            localStorage.setItem('parana_wild_save_v3', JSON.stringify(dataToSave));
+        } catch(e) {
+            console.error("Erro ao salvar dados locais", e);
+        }
+    }
+
+    async function initFirebaseStorage() {
+        if (!window.fb || !window.fb.initializeApp) {
+            loadLocalFallback();
+            return;
+        }
+
+        try {
+            appId = typeof __app_id !== 'undefined' ? __app_id : 'parana-wild-eco';
+            let firebaseConfig = null;
+            
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                try {
+                    firebaseConfig = JSON.parse(__firebase_config);
+                } catch(err) {
+                    console.warn("__firebase_config inválido, rodando offline.");
+                }
+            }
+            
+            if (!firebaseConfig) {
+                isCloudActive = false;
+                loadLocalFallback();
+                return;
+            }
+
+            const app = window.fb.initializeApp(firebaseConfig);
+            auth = window.fb.getAuth(app);
+            db = window.fb.getFirestore(app);
+
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                await window.fb.signInWithCustomToken(auth, __initial_auth_token);
+            } else {
+                await window.fb.signInAnonymously(auth);
+            }
+
+            window.fb.onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    currentUserId = user.uid;
+                    isCloudActive = true;
+                    
+                    const selfIdDisp = document.getElementById('self-id-display');
+                    if (selfIdDisp) {
+                        selfIdDisp.innerText = currentUserId;
+                    }
+                    
+                    const urlParams = new URLSearchParams(window.location.search);
+                    const sharedId = urlParams.get('researcherId');
+                    if (sharedId) {
+                        const resIdInput = document.getElementById('researcher-id-input');
+                        if (resIdInput) resIdInput.value = sharedId;
+                        loadResearcherProfile(sharedId);
+                    } else {
+                        const stored = localStorage.getItem('parana_wild_save_v3');
+                        if (stored) {
+                            try {
+                                const data = JSON.parse(stored);
+                                state.sciencePoints = Math.max(state.sciencePoints, data.sciencePoints || 0);
+                                state.unlockedLevel = Math.max(state.unlockedLevel, data.unlockedLevel || 0);
+                                state.levelSubStep = data.levelSubStep || 0;
+                                state.levelMitigations = data.levelMitigations || state.levelMitigations;
+                            } catch(e){}
+                        }
+                        updateControlPanelUI();
+                    }
+                }
+            });
+
+        } catch (e) {
+            console.error("Erro ao conectar ao Firestore, rodando no modo local resistente", e);
+            isCloudActive = false;
+            loadLocalFallback();
+        }
+    }
+
+    async function saveProgressToCloud() {
+        saveLocalFallback(); 
+        if (!isCloudActive || !db || !currentUserId) return;
+        try {
+            const userDocRef = window.fb.doc(db, 'artifacts', appId, 'public', 'data', 'users', currentUserId);
+            await window.fb.setDoc(userDocRef, {
+                userId: currentUserId,
+                sciencePoints: state.sciencePoints,
+                currentLevel: state.currentLevel,
+                unlockedLevel: state.unlockedLevel,
+                levelSubStep: state.levelSubStep,
+                animal: state.animal,
+                levelMitigations: state.levelMitigations,
+                lastSaved: Date.now()
+            }, { merge: true });
+        } catch (e) {
+            console.error("Erro ao salvar progresso em nuvem: ", e);
+        }
+    }
+
+    async function loadResearcherProfile(customId = null) {
+        const idToLoad = customId || document.getElementById('researcher-id-input').value.trim();
+        if (!idToLoad) {
+            showToast("Insira um ID de Pesquisador válido para carregar.");
+            return;
+        }
+
+        if (!isCloudActive || !db) {
+            showToast("Nuvem indisponível. Salvando progresso apenas de forma local.");
+            return;
+        }
+
+        const loadStatus = document.getElementById('load-status');
+        if (loadStatus) loadStatus.innerText = "Carregando...";
+        try {
+            const userDocRef = window.fb.doc(db, 'artifacts', appId, 'public', 'data', 'users', idToLoad);
+            const docSnap = await window.fb.getDoc(userDocRef);
+
+            if (docSnap.exists()) {
+                const data = docSnap.data();
+                state.sciencePoints = data.sciencePoints || 0;
+                state.currentLevel = data.currentLevel || 0;
+                state.unlockedLevel = data.unlockedLevel || 0;
+                state.levelSubStep = data.levelSubStep || 0;
+                state.animal = data.animal || 'gamba';
+                state.levelMitigations = data.levelMitigations || state.levelMitigations;
+                
+                selectAnimal(state.animal);
+                updateControlPanelUI();
+                showToast("Dados de monitoramento carregados com sucesso!");
+                if (loadStatus) loadStatus.innerText = "Carregado ✓";
+            } else {
+                showToast("Nenhum registro encontrado para este ID.");
+                if (loadStatus) loadStatus.innerText = "Falhou";
+            }
+        } catch (e) {
+            console.error(e);
+            showToast("Ocorreu um erro ao carregar o perfil.");
+            if (loadStatus) loadStatus.innerText = "Erro";
+        }
+    }
+
+    function shareProgressLink() {
+        let idForLink = currentUserId;
+        if (!isCloudActive || !idForLink) {
+            idForLink = localStorage.getItem('parana_wild_local_id');
+            if (!idForLink) {
+                idForLink = 'local-' + Math.random().toString(36).substr(2, 9);
+                localStorage.setItem('parana_wild_local_id', idForLink);
+            }
+        }
+        
+        const shareUrl = `${window.location.origin}${window.location.pathname}?researcherId=${idForLink}`;
+        
+        const tempInput = document.createElement("input");
+        tempInput.value = shareUrl;
+        document.body.appendChild(tempInput);
+        tempInput.select();
+        try {
+            document.execCommand("copy");
+            showToast("Link de progresso científico copiado! Compartilhe com um colega.");
+        } catch (e) {
+            console.error(e);
+            showToast("Compartilhe copiando o endereço atual da barra do navegador.");
+        }
+        document.body.removeChild(tempInput);
+    }
+
+    function showToast(msg) {
+        document.getElementById('toast-message').innerText = msg;
+        document.getElementById('toast-overlay').classList.remove('hidden');
+    }
+
+    function closeToast() {
+        document.getElementById('toast-overlay').classList.add('hidden');
+    }
+
+    // --- AUDIO SYSTEM ---
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    
+    function playSfx(freq, dur = 0.1, type = 'square', vol = 0.05) {
+        try {
+            if(audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            osc.start(); osc.stop(audioCtx.currentTime + dur);
+        } catch(e) {}
+    }
+
+    // --- SISTEMA DE INTRODUÇÃO INTERATIVA (ESTILO STORIES) ---
+    let currentIntroSlide = 0;
+    const introSlides = [
+        {
+            title: "🚨 URGENTE: CRISES NAS ESTRADAS!",
+            desc: "As estradas cortam as florestas do Norte do Paraná e dividem as matas ao meio. Os animais nativos estão <b>ilhados</b> e cruzam o asfalto sob perigo constante de morte por colisão.",
+            accent: "#ef4444",
+            actionText: "Ver impacto real ➜",
+            freq: 220
+        },
+        {
+            title: "💀 NÚMEROS DO IMPACTO REAL",
+            desc: "• <b>37,8%</b> das carcaças são de Gambás (vagarosos).<br>• Espécies raras e ameaçadas de extinção (Onça-Parda e Gato-do-mato) sofrem **isolamento populacional drástico**.",
+            accent: "#fbbf24",
+            actionText: "Ver as soluções de campo ➜",
+            freq: 330
+        },
+        {
+            title: "🌱 CONTROLO VS BARREIRAS",
+            desc: "Apenas <b>3,85%</b> do trecho possuía sinalização! Placas e radares ajudam a abrandar os carros, mas **só as Cercas-Guia combinadas com Passagens Subterrâneas** eliminam as mortes.",
+            accent: "#10b981",
+            actionText: "Próximo ➜",
+            freq: 440
+        },
+        {
+            title: "🎮 JORNADA DE APRENDIZAGEM",
+            desc: "• Etapa 1: Atravesse a rodovia **pura** para coletar dados (+50 pts por amostra).<br>• Etapa 2: Use a Ciência para **comprar** Placa (50 pts) e Radar (90 pts).<br>• Etapa 3: Libere a **Passagem Subterrânea** com as duas instaladas!",
+            accent: "#3b82f6",
+            actionText: "SELECIONAR ANIMAL",
+            freq: 550
+        }
+    ];
+
+    function updateIntroSlide() {
+        const slide = introSlides[currentIntroSlide];
+        playSfx(slide.freq, 0.15, 'sine', 0.08);
+
+        for (let i = 1; i <= 4; i++) {
+            const dot = document.getElementById(`p-dot-${i}`);
+            if (dot) {
+                dot.className = i === (currentIntroSlide + 1) 
+                    ? "h-1.5 rounded-full bg-blue-500 scale-105 transition-all duration-300 grow" 
+                    : "h-1.5 rounded-full bg-slate-700 transition-all duration-300 grow";
+            }
+        }
+
+        const content = document.getElementById('intro-content');
+        if (content) {
+            content.innerHTML = `
+                <h2 class="text-lg font-black uppercase mb-1" style="color: ${slide.accent};">${slide.title}</h2>
+                <div class="text-slate-300 text-xs leading-relaxed space-y-2">${slide.desc}</div>
+            `;
+        }
+
+        const nextBtn = document.getElementById('intro-next-btn');
+        if (nextBtn) {
+            nextBtn.innerText = slide.actionText;
+        }
+
+        const backBtn = document.getElementById('intro-back-btn');
+        if (backBtn) {
+            if (currentIntroSlide === 0) {
+                backBtn.className = "btn btn-secondary py-2 text-xs w-1/3 opacity-30 cursor-not-allowed";
+            } else {
+                backBtn.className = "btn btn-secondary py-2 text-xs w-1/3 opacity-100 hover:bg-slate-500 cursor-pointer";
+            }
+        }
+    }
+
+    function nextIntroSlide() {
+        if (currentIntroSlide < introSlides.length - 1) {
+            currentIntroSlide++;
+            updateIntroSlide();
+        } else {
+            playSfx(880, 0.3, 'sine', 0.1);
+            document.getElementById('intro-screen').classList.add('hidden');
+            document.getElementById('start-screen').classList.remove('hidden');
+        }
+    }
+
+    function prevIntroSlide() {
+        if (currentIntroSlide > 0) {
+            currentIntroSlide--;
+            updateIntroSlide();
+        }
+    }
+
+    // --- PAINEL DE CONTROLE DE MONITORAMENTO ---
+    function selectAnimal(animal) {
+        state.animal = animal;
+        ['gamba', 'gato', 'onca'].forEach(char => {
+            const btn = document.getElementById(`char-${char}`);
+            if (btn) {
+                if (char === animal) {
+                    btn.className = "grow py-1.5 text-xs rounded bg-blue-600 border border-blue-500 font-bold";
+                } else {
+                    btn.className = "grow py-1.5 text-xs rounded bg-slate-800 border border-slate-755 font-bold hover:bg-slate-700";
+                }
+            }
+        });
+        playSfx(400, 0.1, 'sine', 0.05);
+    }
+
+    function toggleJournal(show) {
+        document.getElementById('start-screen').classList.toggle('hidden', show);
+        document.getElementById('journal-screen').classList.toggle('hidden', !show);
+    }
+
+    function updateControlPanelUI() {
+        const controlScienceVal = document.getElementById('control-science-val');
+        if (controlScienceVal) {
+            controlScienceVal.innerText = `CIÊNCIA: ${state.sciencePoints} PTS`;
+        }
+        
+        const lvl = LEVELS[state.currentLevel];
+        const currentCampaignHighwayTitle = document.getElementById('current-campaign-highway-title');
+        if (currentCampaignHighwayTitle) {
+            currentCampaignHighwayTitle.innerText = `RODOVIA: ${lvl.name}`;
+        }
+        
+        // Atualiza barra de nós visuais do progresso do nível atual
+        for (let i = 0; i <= 2; i++) {
+            const node = document.getElementById(`node-${i}`);
+            if (node) {
+                node.className = "roadmap-node";
+                if (i === state.levelSubStep) {
+                    node.classList.add('active');
+                } else if (i < state.levelSubStep) {
+                    node.classList.add('done');
+                }
+            }
+        }
+
+        // Atualiza botão principal com base na etapa atual
+        const playBtn = document.getElementById('play-campaign-btn');
+        if (playBtn) {
+            if (state.levelSubStep === 0) {
+                playBtn.innerText = "🔎 Etapa 1: Diagnosticar de Campo";
+            } else if (state.levelSubStep === 1) {
+                playBtn.innerText = "🚨 Etapa 2: Testar Radares e Placas na Pista";
+            } else if (state.levelSubStep === 2) {
+                playBtn.innerText = "🟢 Etapa 3: Cruzar via Corredor Seguro";
+            }
+        }
+
+        // Verifica se completou todas as 6 rodovias (underpass, radar e placa ativos em todas)
+        let totalMitigated = 0;
+        state.levelMitigations.forEach(mit => {
+            if (mit.underpass && mit.radar && mit.placa) totalMitigated++;
+        });
+        
+        const mitigatedRoadsVal = document.getElementById('mitigated-roads-val');
+        if (mitigatedRoadsVal) {
+            mitigatedRoadsVal.innerText = `${totalMitigated}/6`;
+        }
+
+        const supremeBtn = document.getElementById('supreme-victory-btn');
+        if (supremeBtn) {
+            if (totalMitigated === 6) {
+                supremeBtn.classList.remove('hidden');
+                if (playBtn) playBtn.classList.add('hidden');
+            } else {
+                supremeBtn.classList.add('hidden');
+                if (playBtn) playBtn.classList.remove('hidden');
+            }
+        }
+    }
+
+    function launchCampaignRoad() {
+        launchSelectedRoad(state.currentLevel);
+    }
+
+    function launchSelectedRoad(levelIndex) {
+        state.currentLevel = levelIndex;
+        
+        resetPlayerStats();
+        setupLevel();
+        
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+        document.getElementById('level-title-display').classList.remove('hidden');
+        state.active = true;
+    }
+
+    function backToControlPanel() {
+        const idx = state.currentLevel;
+        const currentMits = state.levelMitigations[idx];
+        const isCurrentMitigated = currentMits.underpass && currentMits.radar && currentMits.placa;
+
+        if (isCurrentMitigated && idx === state.unlockedLevel && state.unlockedLevel < LEVELS.length - 1) {
+            state.unlockedLevel++; 
+        }
+
+        document.getElementById('fact-screen').classList.add('hidden');
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('level-title-display').classList.add('hidden');
+        
+        updateControlPanelUI();
+        document.getElementById('start-screen').classList.remove('hidden');
+        state.active = false;
+        saveProgressToCloud();
+    }
+
+    function backToControlPanelAfterDeath() {
+        document.getElementById('game-over').classList.add('hidden');
+        document.getElementById('hud').classList.add('hidden');
+        document.getElementById('level-title-display').classList.add('hidden');
+        
+        updateControlPanelUI();
+        document.getElementById('start-screen').classList.remove('hidden');
+        state.active = false;
+        saveProgressToCloud();
+    }
+
+    function triggerSupremeVictory() {
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('victory-points').innerText = state.sciencePoints;
+        document.getElementById('victory-screen').classList.remove('hidden');
+        playSfx(880, 0.5, 'sine', 0.15);
+    }
+
+    // --- CONTROLADOR GLOBAL DA CAMPANHA ---
+    function initGame(animal) {
+        state.animal = animal;
+        selectAnimal(animal);
+        launchCampaignRoad();
+    }
+
+    function resetPlayerStats() {
+        if (state.animal === 'gamba') {
+            state.lives = 3;
+            player.speed = 0.10;
+        } else if (state.animal === 'gato') {
+            state.lives = 2;
+            player.speed = 0.13;
+        } else if (state.animal === 'onca') {
+            state.lives = 1;
+            player.speed = 0.16;
+        }
+    }
+
+    // --- GAME LOOP E FÍSICA ---
+
+    function setupLevel() {
+        const lvl = LEVELS[state.currentLevel];
+        
+        // Atribui os upgrades de acordo com a subetapa do progresso sequencial do nível atual
+        state.upgrades.placa = (state.levelSubStep >= 1);
+        state.upgrades.radar = (state.levelSubStep >= 1);
+        state.upgrades.underpass = (state.levelSubStep >= 2);
+
+        state.hasCollected = false; 
+        state.rows = [];
+        collectibles = [];
+        player.x = 5;
+        player.z = 9.5;
+        
+        const highwayStart = 8.5;
+        const highwayEnd = highwayStart - lvl.lanes;
+
+        for(let z=0; z<=10; z++) {
+            let type = (z >= highwayEnd && z <= highwayStart) ? 'road' : 'grass';
+            let trees = [];
+            
+            if(type === 'grass') {
+                for(let i=0; i<3; i++) {
+                    let treeX = Math.random() * 9;
+                    if(state.upgrades.underpass && treeX < 1.5) treeX += 1.5; 
+                    if(Math.random() > 0.4) {
+                        trees.push({ x: treeX, h: 0.8 + Math.random() * 1.2 });
+                    }
+                }
+            }
+
+            state.rows.push({
+                z: z,
+                type: type,
+                entities: [],
+                trees: trees,
+                speed: (lvl.carSpeed) * (z % 2 === 0 ? 1 : -1)
+            });
+
+            // Só gera colecionáveis científicos na Etapa 0 (Diagnóstico)
+            if(type === 'road' && state.levelSubStep === 0 && Math.random() > 0.3) {
+                collectibles.push({
+                    x: 1.5 + Math.random() * 7, 
+                    z: z + 0.3,
+                    collected: false,
+                    type: Math.random() > 0.5 ? 'dna' : 'pegada'
+                });
+            }
+        }
+        
+        if (state.levelSubStep === 0 && collectibles.length < 2) {
+            collectibles.push({ x: 3, z: 6.3, collected: false, type: 'pegada' });
+            collectibles.push({ x: 7, z: 7.3, collected: false, type: 'dna' });
+        }
+
+        // --- PRÉ-AQUECIMENTO DE TRÁFEGO ---
+        for (let preWarm = 0; preWarm < 150; preWarm++) {
+            state.rows.forEach(row => {
+                if (row.type === 'road') {
+                    const finalSpawnRate = state.levelMitigations[state.currentLevel].placa ? lvl.spawnRate * 0.6 : lvl.spawnRate;
+                    if (Math.random() < finalSpawnRate) {
+                        const rand = Math.random();
+                        let isTruck = false, isBus = false, isMoto = false;
+                        if (rand < 0.15) { isTruck = true; }
+                        else if (rand < 0.30) { isBus = true; }
+                        else if (rand < 0.45) { isMoto = true; }
+
+                        row.entities.push({ 
+                            x: row.speed > 0 ? -4 : 14, 
+                            color: `hsl(${Math.random()*360}, 50%, 45%)`,
+                            isTruck: isTruck,
+                            isBus: isBus,
+                            isMoto: isMoto,
+                            speedVar: isMoto ? 1.4 : (isTruck ? 0.85 : 1.0)
+                        });
+                    }
+                    row.entities.forEach((car, i) => {
+                        const currentSpeed = state.levelMitigations[state.currentLevel].radar ? row.speed * 0.5 : row.speed;
+                        car.x += currentSpeed * car.speedVar;
+                        if (car.x < -5 || car.x > 15) row.entities.splice(i, 1);
+                    });
+                }
+            });
+        }
+
+        const levelValEl = document.getElementById('level-val');
+        if (levelValEl) {
+            levelValEl.innerText = `${state.currentLevel + 1}/${LEVELS.length}`;
+        }
+        
+        const subStepNames = ["DIAGNOSTICAR", "TESTAR SINALIZAÇÃO", "CORREDOR SEGURO"];
+        const lvlTitleDisplay = document.getElementById('level-title-display');
+        if (lvlTitleDisplay) {
+            lvlTitleDisplay.innerText = `${lvl.name} (${subStepNames[state.levelSubStep]})`;
+        }
+        
+        updateMitigationButtons();
+        updateHUD();
+    }
+
+    function updateMitigationButtons() {
+        const idx = state.currentLevel;
+        const up = state.levelMitigations[idx].underpass;
+        const rad = state.levelMitigations[idx].radar;
+        const pl = state.levelMitigations[idx].placa;
+
+        // Placa
+        const elPl = document.getElementById('buy-placa-status');
+        const btnPl = document.getElementById('buy-placa-btn');
+        if (elPl) {
+            if (pl) {
+                elPl.innerText = "INSTALADO ✓";
+                elPl.className = "text-green-400 font-bold";
+                if (btnPl) btnPl.disabled = true;
+            } else {
+                elPl.innerText = "50 pts";
+                elPl.className = state.sciencePoints >= 50 ? "text-blue-400 font-bold" : "text-slate-500 font-bold";
+                if (btnPl) btnPl.disabled = (state.sciencePoints < 50);
+            }
+        }
+        
+        // Radar
+        const elRad = document.getElementById('buy-radar-status');
+        const btnRad = document.getElementById('buy-radar-btn');
+        if (elRad) {
+            if (rad) {
+                elRad.innerText = "INSTALADO ✓";
+                elRad.className = "text-green-400 font-bold";
+                if (btnRad) btnRad.disabled = true;
+            } else {
+                elRad.innerText = "90 pts";
+                elRad.className = state.sciencePoints >= 90 ? "text-blue-400 font-bold" : "text-slate-500 font-bold";
+                if (btnRad) btnRad.disabled = (state.sciencePoints < 90);
+            }
+        }
+
+        // Passagem de Fauna + Cerca-Guia (Conquista quando ambos Placa e Radar forem instalados)
+        const target = document.getElementById('mit-cerca-container');
+        const buyCercaStatus = document.getElementById('buy-cerca-status');
+        if (target && buyCercaStatus) {
+            if (up) {
+                target.className = "w-full p-2 bg-green-950/80 rounded text-xs border border-green-500 flex justify-between items-center text-green-300";
+                buyCercaStatus.innerText = "CONQUISTADO ✓";
+                buyCercaStatus.className = "text-green-400 font-black uppercase text-[10px]";
+            } else if (pl && rad) {
+                target.className = "w-full p-2 bg-green-950/80 rounded text-xs border border-green-500 flex justify-between items-center text-green-300";
+                buyCercaStatus.innerText = "CONQUISTADO ✓";
+                buyCercaStatus.className = "text-green-400 font-black uppercase text-[10px]";
+            } else {
+                target.className = "w-full p-2 bg-slate-950 rounded text-xs border border-dashed border-slate-800 flex justify-between items-center text-slate-500";
+                buyCercaStatus.innerText = "Bloqueado";
+                buyCercaStatus.className = "text-red-500 font-bold uppercase text-[10px]";
+            }
+        }
+    }
+
+    function buyUpgrade(type, cost) {
+        const idx = state.currentLevel;
+        if (state.sciencePoints >= cost && !state.levelMitigations[idx][type]) {
+            state.sciencePoints -= cost;
+            state.levelMitigations[idx][type] = true;
+            state.upgrades[type] = true;
+            playSfx(587.33, 0.2, 'sine', 0.08);
+            updateMitigationButtons();
+            updateHUD();
+            saveProgressToCloud();
+        } else {
+            playSfx(150, 0.1, 'sawtooth', 0.1);
+        }
+    }
+
+    // --- CONEXÃO DOS BOTÕES DO STORIES NO ESCOPO GLOBAL SÍNCRONO ---
+    window.updateIntroSlide = updateIntroSlide;
+    window.nextIntroSlide = nextIntroSlide;
+    window.prevIntroSlide = prevIntroSlide;
+
+    function updateHUD() {
+        const scoreVal = document.getElementById('score-val');
+        if (scoreVal) {
+            scoreVal.innerText = state.sciencePoints;
+        }
+        
+        const hudLives = document.getElementById('hud-lives');
+        if (hudLives) {
+            const safeLives = Math.max(0, state.lives);
+            hudLives.innerText = "❤️".repeat(safeLives) || "💀";
+        }
+
+        const objVal = document.getElementById('objective-val');
+        if (objVal) {
+            const stageNames = [
+                "1. Diagnosticar 🔎",
+                "2. Testar Sinalização 🚨",
+                "3. Corredor Seguro 🟢"
+            ];
+            objVal.innerText = stageNames[state.levelSubStep];
+        }
+
+        let safeCount = 0;
+        state.levelMitigations.forEach(mit => {
+            if (mit.underpass && mit.radar && mit.placa) {
+                safeCount++;
+            }
+        });
+        
+        const mitigatedRoadsVal = document.getElementById('mitigated-roads-val');
+        if (mitigatedRoadsVal) {
+            mitigatedRoadsVal.innerText = `${safeCount}/6`;
+        }
+    }
+
+    // --- LAB TRANSITIONS (AVANÇO SEQUENCIAL FLUIDO AUTOMÁTICO) ---
+    function prepareLabScreen() {
+        const factText = document.getElementById('fact-text');
+        const labProceedBtn = document.getElementById('lab-proceed-btn');
+        const labTitle = document.getElementById('lab-title');
+        const labTag = document.getElementById('lab-concluido-tag');
+        const infraTitle = document.getElementById('lab-infra-titulo');
+        const infraDesc = document.getElementById('lab-infra-desc');
+
+        const lvl = LEVELS[state.currentLevel];
+        
+        const currentHighwayLab = document.getElementById('current-highway-lab');
+        if (currentHighwayLab) {
+            currentHighwayLab.innerText = lvl.name;
+        }
+
+        if (state.levelSubStep === 0) {
+            // Monitoramento feito -> Instalar placa e radar
+            if (labTag) {
+                labTag.innerText = "🔎 Diagnóstico Completo";
+                labTag.className = "text-amber-400 font-bold text-xs uppercase tracking-widest mb-1";
+            }
+            if (labTitle) labTitle.innerText = "Laboratório: Sinalização";
+            if (factText) factText.innerText = "Você coletou amostras biológicas cruciais que registraram o tráfego veloz deste trecho. Agora, use seus Pontos de Ciência para comprar Placas de Alerta e Radares eletrônicos.";
+            
+            if (infraTitle) infraTitle.innerText = "Equipamentos de Campo:";
+            if (infraDesc) {
+                infraDesc.innerHTML = "• <b>Placas (50 pts):</b> Alerta sobre fauna selvagem.<br>• <b>Radares (90 pts):</b> Controla os veículos mais rápidos.<br><p class='text-yellow-400 font-bold mt-1.5'>Após comprar ambas as sinalizações, você deve REJOGAR a fase para atestar a eficiência das sinalizações!</p>";
+            }
+            
+            if (labProceedBtn) {
+                labProceedBtn.innerText = "Ir para a Pista de Testes ➜";
+                labProceedBtn.className = "btn bg-blue-600 hover:bg-blue-500 border-blue-800 py-2.5 font-bold uppercase w-full";
+            }
+        } 
+        else if (state.levelSubStep === 1) {
+            // Teste feito -> Conquistar cerca e sob-passagem
+            if (labTag) {
+                labTag.innerText = "🚨 Eficácia Provada";
+                labTag.className = "text-blue-400 font-bold text-xs uppercase tracking-widest mb-1";
+            }
+            if (labTitle) labTitle.innerText = "Laboratório: Corredor Seguro";
+            if (factText) factText.innerText = "Espetacular! A sinalização básica reduziu a velocidade do fluxo de carros. Agora que você sentiu e testou essa melhora na prática, o comitê autorizou a implantação das cercas direcionais e do túnel ecológico subterrâneo para passagem definitiva.";
+            
+            if (infraTitle) infraTitle.innerText = "Solução Física Definitiva:";
+            if (infraDesc) {
+                infraDesc.innerHTML = "• <b>Túnel Subterrâneo + Cercas:</b> Bloqueia o acesso direto à pista e força a travessia de forma imune por baixo da rodovia.<br><p class='text-green-400 font-bold mt-1.5'>Seu Corredor Ecológico foi conquistado com sucesso! Vamos cruzar o túnel com segurança!</p>";
+            }
+            
+            if (labProceedBtn) {
+                labProceedBtn.innerText = "Ativar Corredor Seguro 🟢";
+                labProceedBtn.className = "btn bg-green-600 hover:bg-green-500 border-green-800 py-2.5 font-bold uppercase w-full";
+            }
+        } 
+        else if (state.levelSubStep === 2) {
+            // Corredor seguro feito -> Avançar de rodovia
+            if (labTag) {
+                labTag.innerText = "🟢 Rodovia 100% Protegida";
+                labTag.className = "text-green-400 font-bold text-xs uppercase tracking-widest mb-1";
+            }
+            if (labTitle) labTitle.innerText = "Estudo de Caso Concluído";
+            if (factText) factText.innerText = "Vitória da conservação! Com o corredor biológico concluído, o trecho foi considerado seguro de colisões e os animais agora fluem livremente.";
+            
+            if (infraTitle) infraTitle.innerText = "Resultado Científico:";
+            if (infraDesc) {
+                infraDesc.innerHTML = "<p class='text-green-400 font-bold'>A rodovia foi perfeitamente integrada ao ecossistema regional e as populações nativas estão seguras!</p>";
+            }
+            
+            if (labProceedBtn) {
+                labProceedBtn.innerText = "Avançar para Próxima Rodovia ➜";
+                labProceedBtn.className = "btn bg-amber-500 hover:bg-amber-400 border-amber-700 py-2.5 font-bold uppercase w-full";
+            }
+        }
+        
+        updateMitigationButtons();
+    }
+
+    function proceedToNextCampaignStep() {
+        const idx = state.currentLevel;
+        const pl = state.levelMitigations[idx].placa;
+        const rad = state.levelMitigations[idx].radar;
+
+        if (state.levelSubStep === 0) {
+            // Só avança para o teste (SubStep 1) se tiver comprado AMBOS: placa e radar!
+            if (pl && rad) {
+                state.levelSubStep = 1;
+                document.getElementById('fact-screen').classList.add('hidden');
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('level-title-display').classList.add('hidden');
+                updateControlPanelUI();
+                document.getElementById('start-screen').classList.remove('hidden');
+                state.active = false;
+                saveProgressToCloud();
+            } else {
+                // Se ainda faltam pontos de ciência para comprar tudo, volta ao menu na Etapa 0 para re-diagnosticar e ganhar mais pontos
+                document.getElementById('fact-screen').classList.add('hidden');
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('level-title-display').classList.add('hidden');
+                updateControlPanelUI();
+                document.getElementById('start-screen').classList.remove('hidden');
+                state.active = false;
+                saveProgressToCloud();
+            }
+        } 
+        else if (state.levelSubStep === 1) {
+            // Após jogar e testar as placas e radares na Etapa 1, avança para o estágio da Conquista do Túnel (SubStep 2)
+            state.levelMitigations[idx].underpass = true;
+            state.levelSubStep = 2;
+
+            document.getElementById('fact-screen').classList.add('hidden');
+            document.getElementById('hud').classList.add('hidden');
+            document.getElementById('level-title-display').classList.add('hidden');
+            updateControlPanelUI();
+            document.getElementById('start-screen').classList.remove('hidden');
+            state.active = false;
+            saveProgressToCloud();
+        } 
+        else if (state.levelSubStep === 2) {
+            // Avança para o próximo nível
+            if (state.currentLevel < LEVELS.length - 1) {
+                state.currentLevel++;
+                state.unlockedLevel = Math.max(state.unlockedLevel, state.currentLevel);
+                state.levelSubStep = 0; 
+
+                document.getElementById('fact-screen').classList.add('hidden');
+                document.getElementById('hud').classList.add('hidden');
+                document.getElementById('level-title-display').classList.add('hidden');
+                updateControlPanelUI();
+                document.getElementById('start-screen').classList.remove('hidden');
+                state.active = false;
+                saveProgressToCloud();
+            } else {
+                // Se concluiu todas as 6 rodovias, exibe tela de Vitória Suprema
+                document.getElementById('fact-screen').classList.add('hidden');
+                updateControlPanelUI();
+                document.getElementById('start-screen').classList.remove('hidden');
+                state.active = false;
+                saveProgressToCloud();
+            }
+        }
+    }
+
+    // --- CONTROLES DE MOVIMENTO ---
+    const activeKeys = {};
+    window.addEventListener('keydown', e => activeKeys[e.code] = true);
+    window.addEventListener('keyup', e => activeKeys[e.code] = false);
+
+    function update() {
+        if(!state.active) return;
+
+        if (state.currentLevel < 0 || state.currentLevel >= LEVELS.length) return;
+        const lvl = LEVELS[state.currentLevel];
+        const highwayStart = 8.5;
+        const highwayEnd = highwayStart - lvl.lanes;
+        
+        let nextX = player.x;
+        let nextZ = player.z;
+
+        if(activeKeys['ArrowUp'] || activeKeys['KeyW']) nextZ -= player.speed;
+        if(activeKeys['ArrowDown'] || activeKeys['KeyS']) nextZ += player.speed;
+        if(activeKeys['ArrowLeft'] || activeKeys['KeyA']) nextX -= player.speed;
+        if(activeKeys['ArrowRight'] || activeKeys['KeyD']) nextX += player.speed;
+
+        let canMove = true;
+
+        // Barreira física da Cerca-Guia na extrema esquerda (apenas se conquistada no estágio 3)
+        if (state.levelMitigations[state.currentLevel].underpass) {
+            if (nextZ >= highwayEnd - 0.15 && nextZ <= highwayStart + 0.15) {
+                if (nextX >= 1.0) {
+                    if (player.z > highwayStart + 0.15) nextZ = highwayStart + 0.18;
+                    if (player.z < highwayEnd - 0.15) nextZ = highwayEnd - 0.18;
+                    if (player.x < 1.0 && nextX >= 1.0) nextX = 0.95;
+                    canMove = false;
+                }
+            }
+        }
+
+        if (canMove) {
+            player.x = nextX;
+            player.z = nextZ;
+        }
+
+        let moving = (activeKeys['ArrowUp'] || activeKeys['KeyW'] || activeKeys['ArrowDown'] || activeKeys['KeyS'] || activeKeys['ArrowLeft'] || activeKeys['KeyA'] || activeKeys['ArrowRight'] || activeKeys['KeyD']);
+
+        if(moving) {
+            player.runCycle += 0.4;
+            if(Math.floor(player.runCycle) % 5 === 0) playSfx(200, 0.05, 'sine', 0.02);
+        } else {
+            player.runCycle = 0;
+        }
+
+        player.x = Math.max(0, Math.min(10, player.x));
+        player.z = Math.max(-1.0, Math.min(10, player.z));
+
+        // Travessia bem-sucedida!
+        if(player.z <= 1.2) {
+            const currentMits = state.levelMitigations[state.currentLevel];
+            const isCurrentRoadFullyMitigated = currentMits.underpass && currentMits.radar && currentMits.placa;
+
+            if (state.levelSubStep !== 0 || state.hasCollected || isCurrentRoadFullyMitigated) {
+                state.active = false;
+                state.keys = {};
+                
+                prepareLabScreen();
+                document.getElementById('fact-screen').classList.remove('hidden');
+                playSfx(580, 0.4, 'sine', 0.1);
+                playSfx(880, 0.2, 'sine', 0.1);
+                saveProgressToCloud();
+            } else {
+                player.z = 1.35; 
+                const pIso = toIso(player.x, player.z - 0.5);
+                state.floatingTexts.push({
+                    x: pIso.x,
+                    y: pIso.y - 20,
+                    text: "Colete uma Amostra de Campo primeiro! ⚠️",
+                    color: '#f87171',
+                    alpha: 1.5
+                });
+                playSfx(120, 0.25, 'sawtooth', 0.1);
+            }
+        }
+        
+        collectibles.forEach(col => {
+            if(!col.collected && Math.abs(col.x - player.x) < 0.6 && Math.abs(col.z - player.z) < 0.5) {
+                col.collected = true;
+                state.sciencePoints += 50; 
+                state.hasCollected = true; 
+                updateHUD();
+                playSfx(523.25, 0.15, 'sine', 0.08);
+
+                const labelTxt = col.type === 'gamba' || col.type === 'pegada'
+                    ? "+50 Ciência: Pegada 🐾" 
+                    : "+50 Ciência: Amostra DNA 🔬";
+                const labelColor = col.type === 'gamba' || col.type === 'pegada' ? '#fbbf24' : '#60a5fa';
+                
+                const pIso = toIso(col.x, col.z);
+                state.floatingTexts.push({
+                    x: pIso.x,
+                    y: pIso.y - 20,
+                    text: labelTxt,
+                    color: labelColor,
+                    alpha: 1
+                });
+            }
+        });
+
+        state.floatingTexts.forEach((txt, idx) => {
+            txt.y -= 0.8;
+            txt.alpha -= 0.015;
+            if(txt.alpha <= 0) {
+                state.floatingTexts.splice(idx, 1);
+            }
+        });
+
+        state.rows.forEach(row => {
+            if(row.type === 'road') {
+                const finalSpawnRate = state.levelMitigations[state.currentLevel].placa ? lvl.spawnRate * 0.6 : lvl.spawnRate;
+                
+                if(Math.random() < finalSpawnRate) {
+                    const rand = Math.random();
+                    let isTruck = false;
+                    let isBus = false;
+                    let isMoto = false;
+                    
+                    if (rand < 0.15) { isTruck = true; }
+                    else if (rand < 0.30) { isBus = true; }
+                    else if (rand < 0.45) { isMoto = true; }
+
+                    row.entities.push({ 
+                        x: row.speed > 0 ? -4 : 14, 
+                        color: `hsl(${Math.random()*360}, 50%, 45%)`,
+                        isTruck: isTruck,
+                        isBus: isBus,
+                        isMoto: isMoto,
+                        speedVar: isMoto ? 1.4 : (isTruck ? 0.85 : 1.0)
+                    });
+                }
+                
+                row.entities.forEach((car, i) => {
+                    const currentSpeed = state.levelMitigations[state.currentLevel].radar ? row.speed * 0.5 : row.speed;
+                    car.x += currentSpeed * car.speedVar;
+                    
+                    const isSafeInTunnel = state.levelMitigations[state.currentLevel].underpass && player.x < 1.0;
+                    
+                    if(!isSafeInTunnel) {
+                        const collisionDist = car.isTruck ? 1.0 : (car.isBus ? 0.95 : (car.isMoto ? 0.45 : 0.65));
+                        if(Math.abs(row.z - player.z) < 0.32 && Math.abs(car.x - player.x) < collisionDist) {
+                            state.lives--;
+                            updateHUD();
+                            playSfx(150, 0.2, 'sawtooth', 0.1);
+                            
+                            if (state.lives <= 0) {
+                                resetPlayerStats();
+                                setupLevel();
+                            } else {
+                                player.x = 5;
+                                player.z = 9.5;
+                            }
+                        }
+                    }
+                    if(car.x < -5 || car.x > 15) row.entities.splice(i, 1);
+                });
+            }
+        });
+    }
+
+    // --- RENDER SYSTEM ---
+    function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        const targetWidth = 11 * Math.cos(ISO_ANGLE) * 2;
+        const targetHeight = 11 * Math.sin(ISO_ANGLE) * 2;
+
+        const tileScaleX = canvas.width / (targetWidth + 1);
+        const tileScaleY = canvas.height / (targetHeight + 2);
+
+        TILE_SIZE = Math.min(tileScaleX, tileScaleY, 55); 
+        if (TILE_SIZE < 30) TILE_SIZE = 30; 
+    }
+
+    function toIso(x, z) {
+        const isoX = (x - z) * Math.cos(ISO_ANGLE) * TILE_SIZE;
+        const isoY = (x + z) * Math.sin(ISO_ANGLE) * TILE_SIZE;
+        const centerOffsetIsoX = (5 - 5) * Math.cos(ISO_ANGLE) * TILE_SIZE;
+        const centerOffsetIsoY = (5 + 5) * Math.sin(ISO_ANGLE) * TILE_SIZE;
+        const finalX = isoX + (canvas.width / 2) - centerOffsetIsoX;
+        const finalY = isoY + (canvas.height / 2) - centerOffsetIsoY;
+        return { x: finalX, y: finalY };
+    }
+
+    function drawFlatTile(x, z, color) {
+        const p1 = toIso(x, z);
+        const p2 = toIso(x + 1, z);
+        const p3 = toIso(x + 1, z + 1);
+        const p4 = toIso(x, z + 1);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.03)';
+        ctx.stroke();
+    }
+
+    function drawVoxel(x, y, z, w, h, d, cSide, cTop, cFront) {
+        const p1 = toIso(x, z);
+        const p2 = toIso(x + w, z);
+        const p3 = toIso(x + w, z + d);
+        const p4 = toIso(x, z + d);
+        const hPx = h * TILE_SIZE * 0.7;
+        const yOff = y * TILE_SIZE * 0.7;
+
+        ctx.fillStyle = cTop;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y - hPx - yOff); ctx.lineTo(p2.x, p2.y - hPx - yOff);
+        ctx.lineTo(p3.x, p3.y - hPx - yOff); ctx.lineTo(p4.x, p4.y - hPx - yOff);
+        ctx.fill();
+
+        ctx.fillStyle = cSide;
+        ctx.beginPath();
+        ctx.moveTo(p2.x, p2.y - hPx - yOff); ctx.lineTo(p3.x, p3.y - hPx - yOff);
+        ctx.lineTo(p3.x, p3.y - yOff); ctx.lineTo(p2.x, p2.y - yOff);
+        ctx.fill();
+
+        ctx.fillStyle = cFront;
+        ctx.beginPath();
+        ctx.moveTo(p3.x, p3.y - hPx - yOff); ctx.lineTo(p4.x, p4.y - hPx - yOff);
+        ctx.lineTo(p4.x, p4.y - yOff); ctx.lineTo(p3.x, p3.y - yOff);
+        ctx.fill();
+    }
+
+    function drawTree(x, z, h) {
+        drawVoxel(x+0.4, 0, z+0.4, 0.2, h*0.4, 0.2, '#451a03', '#78350f', '#451a03');
+        drawVoxel(x+0.2, h*0.4, z+0.2, 0.6, h*0.4, 0.6, '#064e3b', '#065f46', '#064e3b');
+        drawVoxel(x+0.3, h*0.7, z+0.3, 0.4, h*0.3, 0.4, '#065f46', '#10b981', '#065f46');
+    }
+
+    function drawPawPrint(px, py) {
+        ctx.fillStyle = '#fbbf24';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#fbbf24';
+        ctx.beginPath();
+        ctx.ellipse(px, py + 2, 4, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(px - 4, py - 2, 1.5, 0, Math.PI * 2);
+        ctx.arc(px - 1.5, py - 4, 1.5, 0, Math.PI * 2);
+        ctx.arc(px + 1.5, py - 4, 1.5, 0, Math.PI * 2);
+        ctx.arc(px + 4, py - 2, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+    }
+
+    function drawDNASymbol(px, py) {
+        ctx.fillStyle = '#60a5fa';
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = '#60a5fa';
+        ctx.beginPath();
+        ctx.arc(px, py, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(px - 1, py - 4, 2, 8);
+        ctx.fillRect(px - 4, py - 1, 8, 2);
+    }
+
+    function drawAnimal(x, y, z, type, cycle) {
+        const runY = Math.abs(Math.sin(cycle)) * 0.12;
+        if(type === 'gamba') {
+            drawVoxel(x+0.25, runY, z+0.3, 0.5, 0.4, 0.6, '#475569', '#64748b', '#334155');
+            drawVoxel(x+0.35, runY+0.25, z, 0.3, 0.25, 0.35, '#cbd5e1', '#f8fafc', '#94a3b8');
+            drawVoxel(x+0.32, runY+0.45, z+0.3, 0.1, 0.15, 0.05, '#000', '#000', '#000');
+            drawVoxel(x+0.58, runY+0.45, z+0.3, 0.1, 0.15, 0.05, '#000', '#000', '#000');
+            drawVoxel(x+0.45, runY+0.1, z+0.85, 0.1, 0.1, 0.4, '#fda4af', '#fecdd3', '#fb7185');
+        } else if(type === 'onca') {
+            drawVoxel(x+0.25, runY, z+0.2, 0.5, 0.45, 0.8, '#92400e', '#d97706', '#78350f'); 
+            drawVoxel(x+0.35, runY+0.35, z-0.05, 0.3, 0.3, 0.3, '#b45309', '#f59e0b', '#92400e'); 
+            drawVoxel(x+0.35, runY+0.6, z+0.05, 0.08, 0.08, 0.08, '#78350f', '#b45309', '#78350f'); 
+            drawVoxel(x+0.57, runY+0.6, z+0.05, 0.08, 0.08, 0.08, '#78350f', '#b45309', '#78350f'); 
+            drawVoxel(x+0.45, runY+0.1, z+0.95, 0.1, 0.1, 0.5, '#78350f', '#b45309', '#78350f'); 
+        } else {
+            drawVoxel(x+0.3, runY+0.1, z+0.2, 0.4, 0.4, 0.7, '#444', '#78716c', '#292524');
+            drawVoxel(x+0.35, runY+0.45, z+0.05, 0.3, 0.3, 0.3, '#292524', '#a8a29e', '#1c1917');
+            drawVoxel(x+0.35, runY+0.7, z+0.1, 0.08, 0.15, 0.05, '#1c1917', '#1c1917', '#1c1917');
+            drawVoxel(x+0.57, runY+0.7, z+0.1, 0.08, 0.15, 0.05, '#1c1917', '#1c1917', '#1c1917');
+            drawVoxel(x+0.45, runY+0.1, z+0.85, 0.1, 0.1, 0.4, '#1c1917', '#444', '#1c1917');
+        }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (!state.active && state.rows.length === 0) {
+            for(let z=0; z<=10; z++) {
+                const floorCol = z <= 1 ? '#064e3b' : (z >= 9 ? '#065f46' : '#1e293b');
+                for(let x=0; x<=10; x++) {
+                    drawFlatTile(x, z, floorCol);
+                }
+            }
+            return;
+        }
+
+        const lvl = LEVELS[state.currentLevel];
+        const highwayStart = 8.5;
+        const highwayEnd = highwayStart - lvl.lanes;
+
+        // 1. Chão plano
+        state.rows.sort((a,b) => b.z - a.z).forEach(row => {
+            const isRoad = row.type === 'road';
+            const floorCol = isRoad ? '#1e293b' : (row.z <= 1.5 ? '#064e3b' : '#065f46');
+            
+            for(let x=0; x<=10; x++) {
+                if(state.levelMitigations[state.currentLevel].underpass && x === 0 && isRoad) {
+                    drawFlatTile(x, row.z, '#111827'); // Corredor subterrâneo
+                } else {
+                    drawFlatTile(x, row.z, floorCol);
+                }
+
+                if(isRoad && x % 2 === 0) {
+                    ctx.fillStyle = "rgba(255,255,255,0.4)";
+                    const p = toIso(x+0.4, row.z+0.45);
+                    ctx.fillRect(p.x-10, p.y-2, 20, 4);
+                }
+            }
+        });
+
+        // 2. Objetos e carros 3D
+        state.rows.sort((a,b) => b.z - a.z).forEach(row => {
+            row.trees.forEach(t => drawTree(t.x, row.z, t.h));
+
+            collectibles.forEach(col => {
+                if(!col.collected && Math.round(col.z) === row.z) {
+                    const p = toIso(col.x + 0.3, col.z);
+                    if(col.type === 'dna') {
+                        drawDNASymbol(p.x, p.y);
+                    } else {
+                        drawPawPrint(p.x, p.y);
+                    }
+                }
+            });
+
+            // Cerca-guia protetora de madeira na Etapa 3
+            if (state.levelMitigations[state.currentLevel].underpass && row.type === 'road') {
+                if (row.z === highwayStart) {
+                    for(let x=1; x<=10; x++) {
+                        drawVoxel(x + 0.3, 0, row.z + 0.8, 0.4, 0.6, 0.1, '#78350f', '#854d0e', '#78350f'); 
+                    }
+                }
+                if (row.z === Math.ceil(highwayEnd)) {
+                    for(let x=1; x<=10; x++) {
+                        drawVoxel(x + 0.3, 0, row.z - 0.1, 0.4, 0.6, 0.1, '#78350f', '#854d0e', '#78350f');
+                    }
+                }
+                drawVoxel(0, 0.1, row.z, 1.0, 0.45, 1.0, '#064e3b', '#15803d', '#14532d'); // Túnel
+            }
+
+            // MODELAGEM VISUAL DE VEÍCULOS 3D DIVERSIFICADOS
+            row.entities.forEach(car => {
+                let drawX = car.x;
+                if(state.levelMitigations[state.currentLevel].underpass && drawX < 0.8) drawX = -5; // Força carros fora do túnel
+                
+                if (car.isTruck) {
+                    // 🚛 CAMINHÃO DE CARGA DETALHADO (Baú de carga + Cabine separada)
+                    drawVoxel(drawX, 0, row.z+0.05, 1.4, 0.7, 0.9, '#475569', '#334155', '#1e293b'); // Baú cinza traseiro
+                    drawVoxel(drawX+1.4, 0, row.z+0.1, 0.7, 0.55, 0.8, '#dc2626', '#ef4444', '#991b1b'); // Cabine vermelha frontal
+                    drawVoxel(drawX+1.8, 0.35, row.z+0.15, 0.3, 0.2, 0.7, '#94a3b8', '#cbd5e1', '#64748b'); // Para-brisa da cabine
+                } else if (car.isBus) {
+                    // 🚌 ÔNIBUS DE PASSAGEIROS (Comprido e com janelas azuis nas laterais)
+                    drawVoxel(drawX, 0, row.z+0.08, 2.1, 0.65, 0.85, '#d97706', '#f59e0b', '#b45309'); // Carroceria principal amarela
+                    drawVoxel(drawX+0.2, 0.35, row.z+0.1, 1.7, 0.2, 0.8, '#60a5fa', '#93c5fd', '#2563eb'); // Janelas de vidro azuladas
+                } else if (car.isMoto) {
+                    // 🏍️ MOTO COM PILOTO EM 3D
+                    drawVoxel(drawX+0.3, 0, row.z+0.4, 0.4, 0.35, 0.2, '#0f172a', '#1e293b', '#0f172a'); // Corpo estreito da moto
+                    drawVoxel(drawX+0.35, 0.35, row.z+0.35, 0.25, 0.3, 0.3, '#3b82f6', '#60a5fa', '#1d4ed8'); // Tronco/Jaqueta do piloto
+                    drawVoxel(drawX+0.4, 0.65, row.z+0.4, 0.15, 0.15, 0.2, '#000000', '#000000', '#000000'); // Capacete do motociclista
+                } else {
+                    // 🚗 CARRO DE PASSEIO CLÁCCICO (Modelo Hatch com faróis e vidros)
+                    drawVoxel(drawX, 0, row.z+0.1, 1.4, 0.45, 0.8, car.color, car.color, '#1e293b'); // Carroceria inferior
+                    drawVoxel(drawX+0.3, 0.45, row.z+0.15, 0.8, 0.3, 0.7, '#cbd5e1', '#f1f5f9', '#94a3b8'); // Cabine superior de vidro
+                }
+            });
+
+            // Placas
+            if(state.levelMitigations[state.currentLevel].placa && row.type === 'road' && row.z === Math.floor(highwayStart)) {
+                drawVoxel(9.0, 0, row.z + 0.8, 0.1, 1.0, 0.1, '#475569', '#64748b', '#475569'); 
+                drawVoxel(8.9, 1.0, row.z + 0.7, 0.3, 0.35, 0.3, '#d97706', '#fbbf24', '#d97706'); 
+            }
+
+            // Radar
+            if(state.levelMitigations[state.currentLevel].radar && row.type === 'road' && row.z === Math.ceil(highwayEnd)) {
+                drawVoxel(9.0, 0, row.z - 0.1, 0.1, 1.2, 0.1, '#334155', '#475569', '#334155'); 
+                drawVoxel(8.9, 1.2, row.z - 0.2, 0.3, 0.3, 0.3, '#1e293b', '#3b82f6', '#1e293b'); 
+            }
+
+            // Personagem do jogador
+            if(Math.round(player.z) === row.z) {
+                const insideTunnel = (state.levelMitigations[state.currentLevel].underpass && player.x < 0.8 && player.z >= highwayEnd && player.z <= highwayStart);
+                if (insideTunnel) {
+                    ctx.save();
+                    ctx.globalAlpha = 0.35; 
+                    drawAnimal(player.x, 0, player.z, state.animal, player.runCycle);
+                    ctx.restore();
+                } else {
+                    drawAnimal(player.x, 0, player.z, state.animal, player.runCycle);
+                }
+            }
+        });
+
+        // Textos flutuantes
+        ctx.save();
+        state.floatingTexts.forEach(txt => {
+            ctx.fillStyle = txt.color;
+            ctx.globalAlpha = txt.alpha;
+            ctx.font = "bold 11px sans-serif";
+            ctx.shadowColor = "rgba(0,0,0,0.8)";
+            ctx.shadowBlur = 4;
+            ctx.fillText(txt.text, txt.x - ctx.measureText(txt.text).width / 2, txt.y);
+        });
+        ctx.restore();
+    }
+
+    // Vincula explicitamente as funções globais chamadas pelo HTML ao objeto window
+    window.initGame = initGame;
+    window.toggleJournal = toggleJournal;
+    window.proceedToNextCampaignStep = proceedToNextCampaignStep;
+    window.loadResearcherProfile = loadResearcherProfile;
+    window.shareProgressLink = shareProgressLink;
+    window.closeToast = closeToast;
+    window.selectAnimal = selectAnimal;
+    window.launchCampaignRoad = launchCampaignRoad;
+    window.backToControlPanel = backToControlPanel;
+    window.backToControlPanelAfterDeath = backToControlPanelAfterDeath;
+    window.triggerSupremeVictory = triggerSupremeVictory;
+    window.buyUpgrade = buyUpgrade;
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+    window.addEventListener('resize', () => {
+        resizeCanvas();
+        draw();
+    });
+    
+    // Iniciar a renderização e o controle de stories apenas quando o DOM estiver completamente pronto
+    window.addEventListener('DOMContentLoaded', () => {
+        resizeCanvas();
+        initFirebaseStorage();
+        updateIntroSlide(); // Garante o carregamento do slide inicial do stories
+        loop();
+    });
+</script>
+</body>
+</html>
